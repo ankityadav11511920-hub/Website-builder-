@@ -1,0 +1,391 @@
+import React, { useState, useRef, useEffect } from 'react';
+import { initializeApp } from 'firebase/app';
+import { 
+  getFirestore, collection, doc, setDoc, getDoc, 
+  onSnapshot, addDoc, updateDoc, deleteDoc, query 
+} from 'firebase/firestore';
+import { 
+  getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged 
+} from 'firebase/auth';
+import { 
+  Menu, X, Moon, Sun, Camera, Image as ImageIcon, Plus, 
+  Share2, Copy, Download, Video, MessageCircle, Edit, Trash2, 
+  Settings, User, Layout, Link as LinkIcon, LogOut, Check, 
+  Smartphone, Palette, Send
+} from 'lucide-react';
+
+// --- FIREBASE CONFIG ---
+const firebaseConfig = JSON.parse(__firebase_config);
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'mini-play-store';
+
+const ADMIN_PASSWORD = "admin123"; // Sirf aapko pata hona chahiye
+
+export default function App() {
+  const [currentRoute, setCurrentRoute] = useState('public'); 
+  const [user, setUser] = useState(null);
+  const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
+  const [isDarkMode, setIsDarkMode] = useState(false);
+  const [toast, setToast] = useState({ visible: false, message: '' });
+
+  // Data States
+  const [apps, setApps] = useState([]);
+  const [profile, setProfile] = useState({
+    name: 'Admin Name',
+    bio: 'Welcome to my store',
+    photo: 'https://placehold.co/150x150/333/white?text=Admin',
+    visible: true,
+    socialLinks: { telegram: 'https://t.me/ak_mod_official', instagram: '', facebook: '', whatsapp: '' }
+  });
+  const [settings, setSettings] = useState({
+    themeColor: '#16a34a',
+    cardStyle: 'shadow',
+    showFloatingBtn: true
+  });
+  const [sidebarItems, setSidebarItems] = useState([]);
+
+  // --- AUTHENTICATION (Rule 3) ---
+  useEffect(() => {
+    const initAuth = async () => {
+      if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+        await signInWithCustomToken(auth, __initial_auth_token);
+      } else {
+        await signInAnonymously(auth);
+      }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, setUser);
+    return () => unsubscribe();
+  }, []);
+
+  // --- DATA FETCHING (Rule 1 & 2) ---
+  useEffect(() => {
+    if (!user) return;
+
+    // Fetch Apps (Public)
+    const appsCol = collection(db, 'artifacts', appId, 'public', 'data', 'apps');
+    const unsubApps = onSnapshot(appsCol, (snapshot) => {
+      const appsList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      setApps(appsList);
+    }, (err) => console.error("Apps fetch error:", err));
+
+    // Fetch Settings & Profile
+    const globalDoc = doc(db, 'artifacts', appId, 'public', 'data', 'globalConfig');
+    const unsubGlobal = onSnapshot(globalDoc, (docSnap) => {
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        if (data.settings) setSettings(data.settings);
+        if (data.profile) setProfile(data.profile);
+        if (data.sidebarItems) setSidebarItems(data.sidebarItems);
+      }
+    });
+
+    return () => { unsubApps(); unsubGlobal(); };
+  }, [user]);
+
+  // --- ACTIONS ---
+  const saveGlobalConfig = async (newConfig) => {
+    if (!user) return;
+    const globalDoc = doc(db, 'artifacts', appId, 'public', 'data', 'globalConfig');
+    await setDoc(globalDoc, newConfig, { merge: true });
+  };
+
+  const showToast = (message) => {
+    setToast({ visible: true, message });
+    setTimeout(() => setToast({ visible: false, message: '' }), 3000);
+  };
+
+  const copyToClipboard = (text) => {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    document.body.appendChild(textarea);
+    textarea.select();
+    document.execCommand('copy');
+    showToast('Link copy ho gaya!');
+    document.body.removeChild(textarea);
+  };
+
+  const handleShare = (app) => {
+    const shareUrl = `${window.location.origin}${window.location.pathname}?appId=${app.id}`;
+    if (navigator.share) {
+      navigator.share({ title: app.name, url: shareUrl }).catch(console.error);
+    } else {
+      copyToClipboard(shareUrl);
+    }
+  };
+
+  return (
+    <div className={`min-h-screen transition-colors duration-300 ${isDarkMode ? 'bg-gray-900 text-gray-100 dark' : 'bg-gray-50 text-gray-900'}`} style={{ '--theme-color': settings.themeColor }}>
+      
+      {/* HEADER */}
+      <header className={`sticky top-0 z-50 px-4 py-3 flex justify-between items-center shadow-sm ${isDarkMode ? 'bg-gray-800 border-b border-gray-700' : 'bg-white border-b border-gray-200'}`}>
+        <div className="flex items-center space-x-2">
+          <div className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-bold text-xl" style={{ backgroundColor: settings.themeColor }}>A</div>
+          <h1 className="text-xl font-bold hidden sm:block">AK Mod Store</h1>
+        </div>
+        
+        <div className="flex items-center space-x-2">
+          <button onClick={() => setIsDarkMode(!isDarkMode)} className="p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700">
+            {isDarkMode ? <Sun size={20} /> : <Moon size={20} />}
+          </button>
+          
+          {isAdminLoggedIn ? (
+            <button onClick={() => setCurrentRoute('admin-dashboard')} className="px-4 py-2 text-sm font-semibold text-white rounded-lg" style={{ backgroundColor: settings.themeColor }}>Dashboard</button>
+          ) : (
+            <button onClick={() => setCurrentRoute('admin-login')} className="p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700"><Settings size={20} /></button>
+          )}
+        </div>
+      </header>
+
+      <main className="pb-24">
+        {currentRoute === 'public' && (
+          <PublicView apps={apps} profile={profile} settings={settings} sidebarItems={sidebarItems} isDarkMode={isDarkMode} handleShare={handleShare} copyToClipboard={copyToClipboard} />
+        )}
+        
+        {currentRoute === 'admin-login' && (
+          <AdminLogin setIsAdminLoggedIn={setIsAdminLoggedIn} setCurrentRoute={setCurrentRoute} themeColor={settings.themeColor} showToast={showToast} />
+        )}
+        
+        {currentRoute === 'admin-dashboard' && isAdminLoggedIn && (
+          <AdminDashboard 
+            apps={apps} profile={profile} setProfile={(p) => { setProfile(p); saveGlobalConfig({ profile: p }); }}
+            settings={settings} setSettings={(s) => { setSettings(s); saveGlobalConfig({ settings: s }); }}
+            sidebarItems={sidebarItems} setSidebarItems={(items) => { setSidebarItems(items); saveGlobalConfig({ sidebarItems: items }); }}
+            setIsAdminLoggedIn={setIsAdminLoggedIn} setCurrentRoute={setCurrentRoute} isDarkMode={isDarkMode} showToast={showToast} handleShare={handleShare} copyToClipboard={copyToClipboard}
+          />
+        )}
+      </main>
+
+      <footer className={`fixed bottom-0 w-full py-4 text-center border-t z-40 ${isDarkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'}`}>
+        <a href="https://t.me/ak_mod_official" target="_blank" rel="noreferrer" className="inline-flex items-center space-x-2 text-blue-500 font-bold">
+           Telegram Join Karein
+        </a>
+      </footer>
+
+      {toast.visible && (
+        <div className="fixed bottom-20 left-1/2 transform -translate-x-1/2 z-50 bg-gray-800 text-white px-6 py-3 rounded-full shadow-lg flex items-center space-x-2">
+          <Check size={18} className="text-green-400" />
+          <span>{toast.message}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// --- PUBLIC VIEW ---
+function PublicView({ apps, profile, settings, sidebarItems, isDarkMode, handleShare, copyToClipboard }) {
+  const cardClass = settings.cardStyle === 'border' ? `border ${isDarkMode ? 'border-gray-700 bg-gray-800' : 'border-gray-200 bg-white'}` : settings.cardStyle === 'flat' ? `${isDarkMode ? 'bg-gray-800' : 'bg-gray-100'}` : `shadow-md ${isDarkMode ? 'bg-gray-800' : 'bg-white'}`;
+
+  return (
+    <div className="max-w-5xl mx-auto p-4 flex flex-col md:flex-row gap-6">
+      <div className="hidden md:block w-60 shrink-0">
+        <div className={`p-4 rounded-2xl sticky top-20 ${cardClass}`}>
+          <h3 className="font-bold mb-4">Categories</h3>
+          <ul className="space-y-2">
+            {sidebarItems.map(item => (
+              <li key={item.id} className="hover:opacity-70 cursor-pointer text-sm"># {item.title}</li>
+            ))}
+          </ul>
+        </div>
+      </div>
+
+      <div className="flex-1 space-y-6">
+        {profile.visible && (
+          <div className={`p-6 rounded-2xl flex flex-col items-center text-center ${cardClass}`}>
+            <img src={profile.photo} className="w-20 h-20 rounded-full border-4" style={{ borderColor: settings.themeColor }} />
+            <h2 className="text-xl font-bold mt-2">{profile.name}</h2>
+            <p className="text-sm opacity-70">{profile.bio}</p>
+            <div className="flex gap-4 mt-3">
+              {profile.socialLinks.telegram && <a href={profile.socialLinks.telegram} className="text-blue-400">Telegram</a>}
+              {profile.socialLinks.whatsapp && <a href={profile.socialLinks.whatsapp} className="text-green-500">WhatsApp</a>}
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {apps.map(app => (
+            <div key={app.id} className={`p-4 rounded-2xl flex flex-col ${cardClass}`}>
+              <div className="flex gap-4 mb-4">
+                <img src={app.logo} className="w-16 h-16 rounded-xl object-cover" />
+                <div className="flex-1 overflow-hidden">
+                  <h3 className="font-bold truncate">{app.name}</h3>
+                  <p className="text-xs opacity-60 line-clamp-2">{app.description}</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2 mt-auto">
+                <a href={app.downloadLink} className="py-2 text-center rounded-lg text-white text-sm font-bold" style={{ backgroundColor: settings.themeColor }}>Download</a>
+                <a href={app.tutorialLink} className="py-2 text-center rounded-lg border text-sm font-bold">Tutorial</a>
+              </div>
+              <div className="flex justify-between mt-4 pt-3 border-t dark:border-gray-700">
+                <button onClick={() => handleShare(app)} className="p-2 opacity-50"><Share2 size={16} /></button>
+                <button onClick={() => copyToClipboard(app.downloadLink)} className="p-2 opacity-50"><Copy size={16} /></button>
+                <button className="p-2 opacity-50"><MessageCircle size={16} /></button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// --- ADMIN LOGIN ---
+function AdminLogin({ setIsAdminLoggedIn, setCurrentRoute, themeColor, showToast }) {
+  const [pass, setPass] = useState('');
+  const handleLogin = (e) => {
+    e.preventDefault();
+    if (pass === ADMIN_PASSWORD) {
+      setIsAdminLoggedIn(true);
+      setCurrentRoute('admin-dashboard');
+      showToast('Welcome back Admin!');
+    } else {
+      showToast('Galat password!');
+    }
+  };
+  return (
+    <div className="max-w-md mx-auto mt-20 p-8 bg-white dark:bg-gray-800 rounded-3xl shadow-xl">
+      <h2 className="text-2xl font-bold text-center mb-6">Admin Panel Login</h2>
+      <form onSubmit={handleLogin} className="space-y-4">
+        <input 
+          type="password" 
+          value={pass} 
+          onChange={e => setPass(e.target.value)} 
+          className="w-full p-3 rounded-xl border dark:bg-gray-900 dark:border-gray-700" 
+          placeholder="Password bhariye..." 
+        />
+        <button className="w-full py-3 rounded-xl text-white font-bold" style={{ backgroundColor: themeColor }}>Aage Badhein</button>
+      </form>
+    </div>
+  );
+}
+
+// --- ADMIN DASHBOARD ---
+function AdminDashboard({ apps, profile, setProfile, settings, setSettings, sidebarItems, setSidebarItems, setIsAdminLoggedIn, setCurrentRoute, isDarkMode, showToast, handleShare, copyToClipboard }) {
+  const [activeTab, setActiveTab] = useState('upload');
+  
+  const deleteApp = async (id) => {
+    if(!window.confirm("Pakka delete karein?")) return;
+    await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'apps', id));
+    showToast("App uda diya gaya!");
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto flex flex-col md:flex-row p-4 gap-6">
+      <div className="w-full md:w-64 space-y-2">
+        <button onClick={() => setActiveTab('upload')} className={`w-full p-3 text-left rounded-xl ${activeTab === 'upload' ? 'bg-white dark:bg-gray-800 font-bold shadow' : ''}`}>+ Upload App</button>
+        <button onClick={() => setActiveTab('posted')} className={`w-full p-3 text-left rounded-xl ${activeTab === 'posted' ? 'bg-white dark:bg-gray-800 font-bold shadow' : ''}`}>Manage Apps</button>
+        <button onClick={() => setActiveTab('profile')} className={`w-full p-3 text-left rounded-xl ${activeTab === 'profile' ? 'bg-white dark:bg-gray-800 font-bold shadow' : ''}`}>Profile Setup</button>
+        <button onClick={() => setActiveTab('sidebar')} className={`w-full p-3 text-left rounded-xl ${activeTab === 'sidebar' ? 'bg-white dark:bg-gray-800 font-bold shadow' : ''}`}>Sidebar Items</button>
+        <button onClick={() => setActiveTab('design')} className={`w-full p-3 text-left rounded-xl ${activeTab === 'design' ? 'bg-white dark:bg-gray-800 font-bold shadow' : ''}`}>Design Change</button>
+        <button onClick={() => { setIsAdminLoggedIn(false); setCurrentRoute('public'); }} className="w-full p-3 text-left text-red-500">Log Out</button>
+      </div>
+
+      <div className="flex-1 bg-white dark:bg-gray-800 p-6 rounded-3xl shadow-sm">
+        {activeTab === 'upload' && <UploadForm themeColor={settings.themeColor} showToast={showToast} />}
+        {activeTab === 'posted' && (
+          <div className="space-y-4">
+            {apps.map(app => (
+              <div key={app.id} className="flex items-center justify-between p-3 border rounded-xl dark:border-gray-700">
+                <div className="flex items-center gap-3">
+                  <img src={app.logo} className="w-10 h-10 rounded-lg" />
+                  <span className="font-bold">{app.name}</span>
+                </div>
+                <button onClick={() => deleteApp(app.id)} className="p-2 text-red-500"><Trash2 size={20} /></button>
+              </div>
+            ))}
+          </div>
+        )}
+        {activeTab === 'profile' && <ProfileForm profile={profile} setProfile={setProfile} themeColor={settings.themeColor} />}
+        {activeTab === 'sidebar' && <SidebarForm items={sidebarItems} setItems={setSidebarItems} themeColor={settings.themeColor} />}
+        {activeTab === 'design' && (
+          <div className="space-y-6">
+            <h3 className="font-bold">Choose Color</h3>
+            <div className="flex gap-4">
+              {['#16a34a', '#2563eb', '#dc2626', '#db2777', '#000000'].map(c => (
+                <button key={c} onClick={() => setSettings({...settings, themeColor: c})} className="w-10 h-10 rounded-full" style={{ backgroundColor: c }} />
+              ))}
+            </div>
+            <h3 className="font-bold mt-4">Card Style</h3>
+            <div className="flex gap-2">
+              {['shadow', 'border', 'flat'].map(s => (
+                <button key={s} onClick={() => setSettings({...settings, cardStyle: s})} className="px-4 py-2 border rounded-lg capitalize">{s}</button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function UploadForm({ themeColor, showToast }) {
+  const [form, setForm] = useState({ name: '', logo: '', downloadLink: '', tutorialLink: '', description: '' });
+  const fileRef = useRef(null);
+  const camRef = useRef(null);
+
+  const handleImg = (e) => {
+    const reader = new FileReader();
+    reader.onload = () => setForm({...form, logo: reader.result});
+    reader.readAsDataURL(e.target.files[0]);
+  };
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if(!form.name || !form.logo) return showToast("Name aur Logo zaruri hai!");
+    const col = collection(db, 'artifacts', appId, 'public', 'data', 'apps');
+    await addDoc(col, { ...form, timestamp: Date.now() });
+    setForm({ name: '', logo: '', downloadLink: '', tutorialLink: '', description: '' });
+    showToast("App Post Ho Gaya!");
+  };
+
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <div className="flex flex-col items-center gap-4">
+        <div className="w-24 h-24 border-2 border-dashed rounded-2xl flex items-center justify-center overflow-hidden">
+          {form.logo ? <img src={form.logo} className="w-full h-full object-cover" /> : <ImageIcon size={30} opacity={0.3} />}
+        </div>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => camRef.current.click()} className="p-2 bg-gray-100 dark:bg-gray-700 rounded-lg"><Camera size={18} /></button>
+          <button type="button" onClick={() => fileRef.current.click()} className="p-2 bg-gray-100 dark:bg-gray-700 rounded-lg"><ImageIcon size={18} /></button>
+          <input type="file" ref={camRef} capture="environment" className="hidden" onChange={handleImg} />
+          <input type="file" ref={fileRef} className="hidden" onChange={handleImg} />
+        </div>
+      </div>
+      <input type="text" placeholder="App Name" value={form.name} onChange={e => setForm({...form, name: e.target.value})} className="w-full p-3 border rounded-xl dark:bg-gray-900" />
+      <input type="url" placeholder="Download Link" value={form.downloadLink} onChange={e => setForm({...form, downloadLink: e.target.value})} className="w-full p-3 border rounded-xl dark:bg-gray-900" />
+      <input type="url" placeholder="Tutorial Link" value={form.tutorialLink} onChange={e => setForm({...form, tutorialLink: e.target.value})} className="w-full p-3 border rounded-xl dark:bg-gray-900" />
+      <textarea placeholder="Description" value={form.description} onChange={e => setForm({...form, description: e.target.value})} className="w-full p-3 border rounded-xl dark:bg-gray-900 h-24" />
+      <button className="w-full py-3 text-white font-bold rounded-xl" style={{ backgroundColor: themeColor }}>Post App</button>
+    </form>
+  );
+}
+
+function ProfileForm({ profile, setProfile, themeColor }) {
+  return (
+    <div className="space-y-4">
+      <input type="text" value={profile.name} onChange={e => setProfile({...profile, name: e.target.value})} className="w-full p-3 border rounded-xl dark:bg-gray-900" placeholder="Display Name" />
+      <textarea value={profile.bio} onChange={e => setProfile({...profile, bio: e.target.value})} className="w-full p-3 border rounded-xl dark:bg-gray-900" placeholder="Bio" />
+      <div className="flex items-center gap-2">
+        <input type="checkbox" checked={profile.visible} onChange={e => setProfile({...profile, visible: e.target.checked})} />
+        <label>Profile Public Dikhao</label>
+      </div>
+      <input type="url" value={profile.socialLinks.telegram} onChange={e => setProfile({...profile, socialLinks: {...profile.socialLinks, telegram: e.target.value}})} className="w-full p-3 border rounded-xl dark:bg-gray-900" placeholder="Telegram URL" />
+    </div>
+  );
+}
+
+function SidebarForm({ items, setItems, themeColor }) {
+  const [val, setVal] = useState('');
+  const add = () => { if(val) setItems([...items, { id: Date.now(), title: val }]); setVal(''); };
+  return (
+    <div className="space-y-4">
+      <div className="flex gap-2">
+        <input type="text" value={val} onChange={e => setVal(e.target.value)} className="flex-1 p-3 border rounded-xl dark:bg-gray-900" placeholder="New Category" />
+        <button onClick={add} className="px-6 py-2 rounded-xl text-white font-bold" style={{ backgroundColor: themeColor }}>Add</button>
+      </div>
+      {items.map(it => (
+        <div key={it.id} className="flex justify-between p-3 border rounded-xl dark:border-gray-700">
+          <span>{it.title}</span>
+          <button onClick={() 
